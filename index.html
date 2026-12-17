@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Frohe Weihnachten</title>
+<style>
+  :root { --gold:#f6d38a; --ink:#0d1b2a; }
+  * { box-sizing:border-box; margin:0; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; overflow:hidden; background:#0d1b2a; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; color:#fff; touch-action:none; }
+  #bg { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; background:linear-gradient(160deg,#0d1b2a,#1b3a4b 60%,#2b2d42); }
+  #gl { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #start { position:fixed; inset:0; z-index:10; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:32px; background:radial-gradient(circle at 50% 30%,#1b3a4b,#0d1b2a 70%); }
+  #start h1 { font-size:2.1rem; font-weight:700; letter-spacing:.02em; color:var(--gold); margin-bottom:.6rem; }
+  #start p { max-width:30ch; line-height:1.5; opacity:.85; margin-bottom:1.6rem; }
+  button { font:inherit; border:0; border-radius:999px; padding:.9rem 2rem; font-weight:600; background:var(--gold); color:var(--ink); }
+  #small { margin-top:1.2rem; font-size:.8rem; opacity:.55; max-width:32ch; }
+  #hint { position:fixed; left:0; right:0; bottom:max(24px,env(safe-area-inset-bottom)); text-align:center; z-index:5; font-size:.9rem; opacity:0; transition:opacity .6s; pointer-events:none; text-shadow:0 1px 6px #000; }
+  #msg { position:fixed; inset:0; z-index:8; display:none; align-items:center; justify-content:center; padding:28px; background:rgba(0,0,0,.55); }
+  #msg div { background:#fff; color:var(--ink); border-radius:20px; padding:1.6rem 1.4rem; max-width:340px; text-align:center; line-height:1.5; box-shadow:0 10px 40px rgba(0,0,0,.5); }
+  #msg b { display:block; font-size:2rem; margin-bottom:.4rem; }
+  #msg small { display:block; margin-top:1rem; opacity:.5; }
+</style>
+</head>
+<body>
+<video id="bg" playsinline muted autoplay></video>
+<canvas id="gl"></canvas>
+
+<div id="start">
+  <h1 id="t1">Frohe Weihnachten</h1>
+  <p>Ein kleiner Gruß, der im Raum um dich herum erscheint. Halte dein Handy hoch und schau dich um.</p>
+  <button id="go">Gruß öffnen</button>
+  <div id="small">Die Kamera wird nur für den Hintergrund genutzt. Es wird nichts gespeichert oder gesendet.</div>
+</div>
+<div id="hint">Schau dich um und tippe auf die Geschenke</div>
+<div id="msg"><div><b id="mi"></b><span id="mt"></span><small>Zum Schließen tippen</small></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* ================= HIER ANPASSEN ================= */
+const CONFIG = {
+  absender: "Jonas",
+  // Empfänger per Link: ...html?name=Anna
+  titel: "Frohe Weihnachten",
+  untertitel: "und ein gutes neues Jahr 2027",
+  persoenlich: [
+    { icon: "🏔️", text: "Dieses Jahr gab es viele Berge und Hütten.\nNächstes Jahr gerne mit dir." },
+    { icon: "🎓", text: "Mitten im Master Human-Computer Interaction.\nIch erforsche, wie Menschen und Technik zusammenspielen." },
+    { icon: "📷", text: "Im Kopf schon voller Fotos fürs neue Jahr." },
+    { icon: "🥋", text: "Und ja, ich würge immer noch gern Leute.\nNur freundschaftlich (BJJ)." }
+  ],
+  geschenke: [
+    { icon: "🎁", text: "Danke, dass es dich gibt." },
+    { icon: "☕", text: "Lass uns bald mal wieder einen Kaffee trinken." },
+    { icon: "✨", text: "Ich wünsche dir ruhige Tage und ein bisschen Magie." }
+  ],
+  schluss: "Von Herzen,"
+};
+/* ================================================== */
+
+const params = new URLSearchParams(location.search);
+const empfaenger = (params.get("name") || "").slice(0, 30);
+document.getElementById("t1").textContent = CONFIG.titel;
+
+const video = document.getElementById("bg");
+const canvas = document.getElementById("gl");
+const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(65, 1, 0.05, 50);
+const world = new THREE.Group();
+scene.add(world);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+const sun = new THREE.DirectionalLight(0xfff1d6, 0.8); sun.position.set(2, 4, 3); scene.add(sun);
+const warm = new THREE.PointLight(0xffb347, 1.2, 8); warm.position.set(-1.5, -0.6, -2.5); world.add(warm);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+/* ---------- Hilfsfunktionen ---------- */
+function place(obj, deg, r, y) {
+  const a = THREE.MathUtils.degToRad(deg);
+  obj.position.set(Math.sin(a) * r, y, -Math.cos(a) * r);
+  return obj;
+}
+function textCard(lines, o = {}) {
+  const w = o.w || 768, h = o.h || 512;
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  g.fillStyle = o.bg || "rgba(13,27,42,.72)";
+  const rr = 44; g.beginPath();
+  g.moveTo(rr, 0); g.arcTo(w, 0, w, h, rr); g.arcTo(w, h, 0, h, rr); g.arcTo(0, h, 0, 0, rr); g.arcTo(0, 0, w, 0, rr); g.closePath(); g.fill();
+  g.strokeStyle = "rgba(246,211,138,.8)"; g.lineWidth = 4; g.stroke();
+  g.textAlign = "center"; g.textBaseline = "middle";
+  let y = o.pad || 70;
+  const total = lines.reduce((s, l) => s + l.size * 1.3, 0);
+  y = (h - total) / 2 + lines[0].size * 0.65;
+  for (const l of lines) {
+    g.font = `${l.weight || 500} ${l.size}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+    g.fillStyle = l.color || "#fff";
+    g.fillText(l.text, w / 2, y);
+    y += l.size * 1.3;
+  }
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4;
+  const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  const s = o.scale || 1.6; m.scale.set(s, s * h / w, 1);
+  return m;
+}
+function wrap(text, max) {
+  const out = [];
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (const word of para.split(" ")) {
+      if ((line + " " + word).trim().length > max) { out.push(line); line = word; }
+      else line = (line + " " + word).trim();
+    }
+    out.push(line);
+  }
+  return out;
+}
+const mat = (c, extra = {}) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: .6, metalness: .05 }, extra));
+
+/* ---------- Titelkarte ---------- */
+const titleLines = [
+  { text: CONFIG.titel, size: 84, weight: 700, color: "#f6d38a" },
+  { text: CONFIG.untertitel, size: 40, weight: 400 }
+];
+if (empfaenger) titleLines.splice(1, 0, { text: "für " + empfaenger, size: 52, weight: 600 });
+const title = textCard(titleLines, { scale: 2.4, h: 420 });
+place(title, 0, 3, 0.4); world.add(title);
+
+/* ---------- Baum ---------- */
+const tree = new THREE.Group();
+const trunk = new THREE.Mesh(new THREE.CylinderGeometry(.08, .1, .25, 10), mat(0x6b4226)); trunk.position.y = .12; tree.add(trunk);
+for (let i = 0; i < 4; i++) {
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(.55 - i * .11, .6, 14), mat(0x1f7a4d));
+  cone.position.y = .45 + i * .38; tree.add(cone);
+}
+const bulbColors = [0xe63946, 0xf6d38a, 0x4cc9f0, 0xff9f1c];
+for (let i = 0; i < 22; i++) {
+  const t = i / 22, level = Math.floor(Math.random() * 4);
+  const rad = (.5 - level * .1) * (0.85 + Math.random() * .2), ang = Math.random() * Math.PI * 2;
+  const b = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 8), new THREE.MeshStandardMaterial({ color: bulbColors[i % 4], emissive: bulbColors[i % 4], emissiveIntensity: .8 }));
+  b.position.set(Math.cos(ang) * rad * .8, .3 + level * .38, Math.sin(ang) * rad * .8);
+  b.userData.phase = Math.random() * 6; tree.add(b);
+}
+const star = new THREE.Mesh(new THREE.OctahedronGeometry(.1), new THREE.MeshStandardMaterial({ color: 0xffe08a, emissive: 0xffc83d, emissiveIntensity: 1.2 }));
+star.position.y = 1.85; tree.add(star);
+tree.scale.setScalar(1.3);
+place(tree, -45, 2.6, -1.35); world.add(tree);
+
+/* ---------- Geschenke (antippbar) ---------- */
+const gifts = [];
+const giftColors = [[0xe63946, 0xf6d38a], [0x2a9d8f, 0xffffff], [0x4361ee, 0xf6d38a]];
+CONFIG.geschenke.forEach((gf, i) => {
+  const [c1, c2] = giftColors[i % giftColors.length];
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(new THREE.BoxGeometry(.32, .26, .32), mat(c1)); g.add(box);
+  const r1 = new THREE.Mesh(new THREE.BoxGeometry(.335, .27, .06), mat(c2)); g.add(r1);
+  const r2 = new THREE.Mesh(new THREE.BoxGeometry(.06, .27, .335), mat(c2)); g.add(r2);
+  const bow = new THREE.Mesh(new THREE.TorusKnotGeometry(.05, .016, 40, 8), mat(c2)); bow.position.y = .19; g.add(bow);
+  g.userData = { gift: gf, base: 0 };
+  place(g, -30 + i * 14, 2.0 + (i % 2) * .4, -1.3 + .13);
+  g.rotation.y = Math.random() * 3;
+  world.add(g); gifts.push(g);
+});
+
+/* ---------- Persönliche Karten im Kreis ---------- */
+const angles = [50, 100, 150, -150, -100];
+CONFIG.persoenlich.forEach((p, i) => {
+  const lines = [{ text: p.icon, size: 90 }];
+  wrap(p.text, 30).forEach(t => lines.push({ text: t, size: 34 }));
+  const card = textCard(lines, { scale: 1.5, h: 460 });
+  place(card, angles[i % angles.length], 3 + (i % 2) * .3, 0.1 + (i % 2) * .3);
+  card.userData.float = Math.random() * 6; card.userData.y0 = card.position.y;
+  world.add(card);
+});
+
+/* ---------- Schlusskarte (hinter dir) ---------- */
+const end = textCard([
+  { text: CONFIG.schluss, size: 50, weight: 400 },
+  { text: CONFIG.absender, size: 96, weight: 700, color: "#f6d38a" },
+  { text: "🎄", size: 80 }
+], { scale: 1.8, h: 440 });
+place(end, 180, 3, 0.2); world.add(end);
+
+/* ---------- Schwebende Sterne ---------- */
+const stars = [];
+for (let i = 0; i < 14; i++) {
+  const s = new THREE.Mesh(new THREE.OctahedronGeometry(.05 + Math.random() * .05), new THREE.MeshStandardMaterial({ color: 0xffe08a, emissive: 0xffc83d, emissiveIntensity: 1 }));
+  const a = Math.random() * 360, r = 1.5 + Math.random() * 2.5;
+  place(s, a, r, -0.8 + Math.random() * 2.4); s.userData.p = Math.random() * 6;
+  world.add(s); stars.push(s);
+}
+
+/* ---------- Schnee ---------- */
+const N = 380, pos = new Float32Array(N * 3);
+for (let i = 0; i < N; i++) { pos[i*3] = (Math.random()-.5)*8; pos[i*3+1] = Math.random()*5-2; pos[i*3+2] = (Math.random()-.5)*8; }
+const sg = new THREE.BufferGeometry(); sg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+const flake = (() => { const c = document.createElement("canvas"); c.width = c.height = 32; const g = c.getContext("2d");
+  const gr = g.createRadialGradient(16,16,0,16,16,16); gr.addColorStop(0,"#fff"); gr.addColorStop(1,"rgba(255,255,255,0)"); g.fillStyle = gr; g.fillRect(0,0,32,32); return new THREE.CanvasTexture(c); })();
+const snow = new THREE.Points(sg, new THREE.PointsMaterial({ size: .07, map: flake, transparent: true, depthWrite: false }));
+scene.add(snow);
+
+/* ---------- Sensorik ---------- */
+let gyro = false, calibrated = false, yawOffset = 0;
+let dragYaw = 0, dragPitch = 0;
+const q = new THREE.Quaternion(), q1 = new THREE.Quaternion(-Math.sqrt(.5), 0, 0, Math.sqrt(.5));
+const zee = new THREE.Vector3(0, 0, 1), eu = new THREE.Euler(), q0 = new THREE.Quaternion();
+
+function onOrient(e) {
+  if (e.alpha == null) return;
+  gyro = true;
+  const orient = (screen.orientation ? screen.orientation.angle : window.orientation) || 0;
+  eu.set(THREE.MathUtils.degToRad(e.beta), THREE.MathUtils.degToRad(e.alpha), -THREE.MathUtils.degToRad(e.gamma), "YXZ");
+  q.setFromEuler(eu); q.multiply(q1); q.multiply(q0.setFromAxisAngle(zee, -THREE.MathUtils.degToRad(orient)));
+  camera.quaternion.copy(q);
+  if (!calibrated) {
+    calibrated = true;
+    yawOffset = new THREE.Euler().setFromQuaternion(q, "YXZ").y;
+    world.rotation.y = yawOffset;
+  }
+}
+
+let lx = 0, ly = 0, moved = 0;
+canvas.addEventListener("pointerdown", e => { lx = e.clientX; ly = e.clientY; moved = 0; });
+canvas.addEventListener("pointermove", e => {
+  if (e.buttons === 0 && e.pointerType === "mouse") return;
+  const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
+  if (!gyro) { dragYaw -= dx * .005; dragPitch = THREE.MathUtils.clamp(dragPitch - dy * .004, -1.2, 1.2); }
+});
+canvas.addEventListener("pointerup", e => { if (moved < 10) tap(e.clientX, e.clientY); });
+
+const ray = new THREE.Raycaster();
+function tap(x, y) {
+  ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
+  const hits = ray.intersectObjects(gifts, true);
+  if (hits.length) {
+    let o = hits[0].object; while (o && !o.userData.gift) o = o.parent;
+    if (o) { document.getElementById("mi").textContent = o.userData.gift.icon; document.getElementById("mt").textContent = o.userData.gift.text; document.getElementById("msg").style.display = "flex"; }
+  }
+}
+document.getElementById("msg").addEventListener("click", e => e.currentTarget.style.display = "none");
+
+/* ---------- Start ---------- */
+document.getElementById("go").addEventListener("click", async () => {
+  let perm = null;
+  if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+    try { perm = await DeviceOrientationEvent.requestPermission(); } catch (e) { perm = "denied"; }
+  }
+  if (perm !== "denied") addEventListener("deviceorientation", onOrient, true);
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    video.srcObject = stream; await video.play();
+  } catch (e) { /* ohne Kamera: dunkler Hintergrund */ }
+  document.getElementById("start").style.display = "none";
+  const hint = document.getElementById("hint"); hint.style.opacity = 1; setTimeout(() => hint.style.opacity = 0, 7000);
+  loop();
+});
+
+/* ---------- Loop ---------- */
+const clock = new THREE.Clock();
+function loop() {
+  requestAnimationFrame(loop);
+  const t = clock.getElapsedTime(), dt = clock.getDelta();
+  if (!gyro) { camera.rotation.order = "YXZ"; camera.rotation.set(dragPitch, dragYaw, 0); }
+  star.rotation.y = t * 1.5;
+  tree.children.forEach(c => { if (c.userData.phase !== undefined) c.material.emissiveIntensity = .5 + .5 * Math.sin(t * 3 + c.userData.phase); });
+  gifts.forEach((g, i) => { g.children[3].rotation.y = t + i; g.position.y += Math.sin(t * 2 + i) * .0004; });
+  stars.forEach(s => { s.rotation.y = t + s.userData.p; s.rotation.x = t * .6; s.position.y += Math.sin(t + s.userData.p) * .0015; });
+  world.children.forEach(c => { if (c.userData.float !== undefined) c.position.y = c.userData.y0 + Math.sin(t * .8 + c.userData.float) * .05; });
+  const p = sg.attributes.position.array;
+  for (let i = 0; i < N; i++) { p[i*3+1] -= .008; p[i*3] += Math.sin(t + i) * .0008; if (p[i*3+1] < -2) p[i*3+1] = 3; }
+  sg.attributes.position.needsUpdate = true;
+  renderer.render(scene, camera);
+}
+</script>
+</body>
+</html>
